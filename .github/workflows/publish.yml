@@ -1,11 +1,11 @@
 # Publishes the TT HostKit website at https://tthostkit.github.io/
 # The pages are built in the app's repository (tthostkit/tthostkit, folder site/); this copies them here.
-# Run it by hand after the site changes (Actions > Publish website > Run workflow); it also runs once a day.
+# Run it by hand after the site changes (Actions > Publish website > Run workflow); it also runs every 6 hours.
 name: Publish website
 on:
   workflow_dispatch:
   schedule:
-    - cron: "17 3 * * *"
+    - cron: "17 */6 * * *"   # every 6 hours, so the download count is never more than 6 hours old
   push:
     branches: [main]
 permissions:
