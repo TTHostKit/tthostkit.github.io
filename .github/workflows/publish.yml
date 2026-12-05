@@ -25,7 +25,17 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: tthostkit/tthostkit
-          sparse-checkout: site
+          # not cone mode: one file of scripts/ is needed, not the whole folder
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /site/
+            /scripts/download_count.py
+      # the download count on the pages: every release's installer downloads as GitHub counts them, read at publish time
+      # (if GitHub cannot be read, the pages keep the number they were built with)
+      - name: Refresh the download count
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/download_count.py site
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
