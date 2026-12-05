@@ -1,23 +1,74 @@
 # Publishes the TT HostKit website at https://tthostkit.github.io/
 # The pages are built in the app's repository (tthostkit/tthostkit, folder site/); this copies them here.
 # Run it by hand after the site changes (Actions > Publish website > Run workflow); it also runs every 6 hours.
+#
+# Why two jobs: GitHub Pages names a deployment after THIS repository's commit. A run with no new commit here
+# deployed under the name of the last one, and Pages kept serving the old copy (seen 5 Dec 2026: two
+# "successful" publishes changed nothing). So a scheduled or hand-started run first writes published.txt
+# (the download count and a fingerprint of the pages) as a new commit, then starts the publish again on that
+# commit, which deploys under its new name. A scheduled run that finds nothing changed stops there.
 name: Publish website
 on:
   workflow_dispatch:
+    inputs:
+      fresh:
+        description: "Make a new commit first, so Pages takes the new copy (leave on)"
+        type: boolean
+        default: true
   schedule:
     - cron: "17 */6 * * *"   # every 6 hours, so the download count is never more than 6 hours old
   push:
     branches: [main]
 permissions:
-  contents: read
+  contents: write    # published.txt
+  actions: write     # start the publish again on the new commit
   pages: write
   id-token: write
-concurrency:
-  group: pages
-  cancel-in-progress: true
 jobs:
-  deploy:
+  stamp:
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.fresh)
     runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: tthostkit/tthostkit
+          path: app
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /site/
+            /scripts/download_count.py
+      - name: Note what would be published
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          cd app && python3 scripts/download_count.py site > /dev/null && cd ..
+          count=$(grep -o 'dl-count">[^<]*' app/site/download.html | head -1 | sed 's/.*>//')
+          pages=$(cd app/site && find . -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -c1-16)
+          echo "downloads: ${count}" > published.new
+          echo "pages: ${pages}" >> published.new
+          if cmp -s published.new published.txt && [ "${{ github.event_name }}" = "schedule" ]; then
+            echo "Nothing changed since the last publish."; echo "changed=no" >> "$GITHUB_ENV"
+          else
+            mv published.new published.txt; echo "changed=yes" >> "$GITHUB_ENV"
+          fi
+      - name: Commit it and publish on that commit
+        if: env.changed == 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name KIT
+          git config user.email noreply@users.noreply.github.com
+          git add published.txt
+          git commit -m "Published: $(head -1 published.txt)" || git commit --allow-empty -m "Publish again"
+          git push
+          gh workflow run publish.yml --ref main -f fresh=false
+  deploy:
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.fresh)
+    runs-on: ubuntu-latest
+    concurrency:
+      group: pages
+      cancel-in-progress: true
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
